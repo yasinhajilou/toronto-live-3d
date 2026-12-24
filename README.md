@@ -25,9 +25,33 @@ position only, and destinations and next-stop predictions disappear.
 
 ## How positions work
 
-The TTC reports each vehicle roughly every 30 seconds. The map plays back 42 seconds behind the clock so
-that movement is interpolated between two real reports instead of guessed. Vehicles more than 45 m from
+The TTC publishes positions about every 31 seconds, and they are already about 28 seconds old by then, so no
+source shows a vehicle's exact position this instant. The map estimates it: each vehicle is moved on from
+its last report using the planned pace of its own trip (which varies by hour and day), how fast vehicles
+have just been moving on the same street, its own recent progress, and the TTC's arrival estimates.
+Corrections learned from recordings then adjust for each situation, such as being held up away from a stop. When the next report shows the
+estimate was off, the vehicle speeds up or waits until it agrees; if it was far off, it fades to the right place.
+
+Checked against a 9-minute recording on a weekday evening (Dec 23, 2026; 41,000 comparisons), vehicles were
+drawn a median of about 70 m from their real position, against 194 m with the earlier delayed playback.
+Rush hour and weekends have not been measured. The traffic figures start empty and build up while the server runs.
+
+Vehicles more than 45 m from
 their route line (detours) are drawn at their raw GPS position. Vehicles without a trip are hidden.
+
+## Background recorder (macOS)
+
+Records every TTC update, and each night after 3 am learns from the recordings. The new corrections are tested on
+hours they did not learn from and only replace the current ones if they are better; a running map picks them up by itself.
+
+    npm run recorder -- start     # run in the background, now and at every login
+    npm run recorder -- status    # or open http://localhost:5181
+    npm run recorder -- pause     # and: resume
+    npm run recorder -- stop      # end it and remove it from login; recordings are kept
+
+While recording it keeps the Mac from sleeping, only when plugged in. Closing the lid still leaves a gap. It uses about
+140 MB a day in `data/recordings` (not in git) and removes the oldest beyond 5 GB. Recordings belong to one TTC
+schedule, so learning starts afresh after `npm run data:transit`; the corrections already learned stay in use.
 
 ## Data and licences
 
@@ -35,7 +59,7 @@ their route line (detours) are drawn at their raw GPS position. Vehicles without
 |---|---|---|
 | Live vehicles, schedule | TTC | Open Government Licence – Toronto |
 | Buildings: 3D Massing 2026 | City of Toronto | Open Government Licence – Toronto |
-| Street trees | City of Toronto | No licence stated on its dataset page: confirm before commercial launch |
+| Street trees | City of Toronto | No licence stated on its dataset page |
 | Streets, water, parks, tram tracks | OpenStreetMap via OpenFreeMap | ODbL, attribution required |
 
 The attribution line on the map is required by these licences. This project is not affiliated with or

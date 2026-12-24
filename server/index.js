@@ -1,6 +1,6 @@
 // Serves the site, the city data and the live vehicle stream.
 import http from 'node:http';
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, statSync, watchFile } from 'node:fs';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { createGzip, gzipSync, constants } from 'node:zlib';
 import { Feed } from './feed.js';
@@ -11,6 +11,8 @@ const DIST = resolve('dist');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.bin': 'application/octet-stream', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png' };
 
 const feed = new Feed(); feed.start();
+// pick up better corrections as soon as the nightly learning saves them, without a restart
+watchFile('server/data/learned.json', { interval: 10000 }, () => { try { feed.predictor.learned = JSON.parse(readFileSync('server/data/learned.json')).weights; console.log('Loaded new corrections'); } catch (e) { console.warn('Corrections not loaded:', e.message); } });
 const clients = new Set();
 let frame = null; const encode = (s) => `event: vehicles\ndata: ${JSON.stringify(s)}\n\n`;
 feed.listeners.add((s) => { frame = null; const f = (frame = encode(s)); for (const c of clients) c.write(f); });

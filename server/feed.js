@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import bindings from 'gtfs-realtime-bindings';
 import { toLocal } from '../src/geo.js';
 import { cumulative, project } from '../src/path.js';
+import { Predictor } from './predict.js';
 
 const { FeedMessage } = bindings.transit_realtime;
 const VEHICLES = process.env.TTC_VEHICLES_URL || 'https://bustime.ttc.ca/gtfsrt/vehicles';
@@ -24,7 +25,7 @@ export function loadNetwork() {
   const byRoute = new Map();
   shapeRoutes.forEach((r, i) => { if (!byRoute.has(r)) byRoute.set(r, []); byRoute.get(r).push(i); });
   const net = json('public/data/network.json');
-  return { lines, cum: lines.map(cumulative), byRoute, routes: new Map(net.routes.map((r) => [r.id, r])), ...json('server/data/trips.json') };
+  return { lines, cum: lines.map(cumulative), byRoute, routes: new Map(net.routes.map((r) => [r.id, r])), ...json('server/data/trips.json'), learned: json('server/data/learned.json').weights };
 }
 
 /** Places one vehicle on its route. `prev` is the same vehicle's last placement, if any. */
@@ -55,7 +56,7 @@ export function place(net, v, prev) {
 
 export class Feed {
   constructor(net = loadNetwork()) {
-    this.net = net; this.vehicles = new Map(); this.eta = new Map();
+    this.net = net; this.predictor = new Predictor(net, net.learned); this.vehicles = new Map(); this.eta = new Map();
     this.snapshot = { feedTime: 0, vehicles: [] }; this.listeners = new Set(); this.error = null; this.lastOk = 0;
   }
 
@@ -79,19 +80,20 @@ export class Feed {
       const raw = { trip: v.trip.tripId, route, lat, lon, t, heading: bearing, seq: v.currentStopSequence || null };
       const prev = this.vehicles.get(id);
       const spot = prev && prev.t === t && prev.trip === raw.trip ? prev : place(this.net, raw, prev);
-      // keep the previous report so a browser that has just connected can show motion at once
-      const q = !prev ? null : prev.t !== t ? { s: prev.s, d: prev.d, x: prev.x, y: prev.y, t: prev.t, v: prev.v } : prev.q;
-      next.set(id, { ...spot, q, id, trip: raw.trip, r: route, t, v: Math.round((speed || 0) * 3.6), b: Math.round(bearing || 0), o: v.occupancyStatus ?? -1 });
+      const now = { ...spot, id, trip: raw.trip, r: route, t, v: Math.round((speed || 0) * 3.6), b: Math.round(bearing || 0), o: v.occupancyStatus ?? -1 };
+      if (prev && prev.t === t) { now.own = prev.own; now.before = prev.before; } else this.predictor.observe(prev, now);
+      next.set(id, now);
     }
-    this.vehicles = next;
+    this.predictor.traffic.prune(feedTime); this.vehicles = next;
     this.snapshot = {
       feedTime, idle,
-      vehicles: [...next.values()].map(({ id, r, s, d, x, y, t, v, b, h, o, q }) => ({ id, r, s, d, x, y, t, v, b, h: this.net.heads[h] ?? '', o, q })),
+      vehicles: [...next.values()].map((n) => { const { id, r, s, d, x, y, t, v, b, h, o } = n; return { id, r, s, d, x, y, t, v, b, h: this.net.heads[h] ?? '', o, f: this.predictor.ahead(n, this.arrivalsFor(n)) }; }),
     };
     return true;
   }
 
-  ingestTrips(msg) {
+  /** `current`: vehicle -> the trip it is running now. */
+  ingestTrips(msg, current = new Map([...this.vehicles].map(([id, v]) => [id, v.trip]))) {
     const eta = new Map();
     for (const { tripUpdate: u } of msg.entity) {
       const id = u?.vehicle?.id; if (!id || !u.stopTimeUpdate?.length) continue;
@@ -99,11 +101,15 @@ export class Feed {
       // does match, so stops are identified by their position in the trip.
       const pattern = this.net.patterns[this.net.trips[u.trip.tripId]?.[0]]; if (!pattern) continue;
       const list = u.stopTimeUpdate.map((s) => [pattern.st[pattern.sq.indexOf(s.stopSequence)], Number(s.arrival?.time || s.departure?.time || 0)]).filter((s) => s[0] && s[1]);
+      const ahead = u.stopTimeUpdate.map((s) => [pattern.d[pattern.sq.indexOf(s.stopSequence)], Number(s.arrival?.time || s.departure?.time || 0)]).filter((s) => s[0] !== undefined && s[1]).slice(0, 6);
       const old = eta.get(id); // a vehicle can list its next trip too: keep the one in progress
-      if (!old || u.trip.tripId === this.vehicles.get(id)?.trip) eta.set(id, { trip: u.trip.tripId, list });
+      if (!old || u.trip.tripId === current.get(id)) eta.set(id, { trip: u.trip.tripId, list, ahead });
     }
     this.eta = eta;
   }
+
+  /** The TTC's estimates for a vehicle's next stops, as [distance along the route, time]. */
+  arrivalsFor(v) { const e = this.eta.get(v.id); return e && e.trip === v.trip ? e.ahead : null; }
 
   nextStops(id) {
     const v = this.vehicles.get(id), e = this.eta.get(id); if (!v || !e || e.trip !== v.trip) return [];
@@ -120,15 +126,18 @@ export class Feed {
     return out.sort((a, b) => a.t - b.t).slice(0, 8);
   }
 
+  /** Resolves to true when the TTC had published something new. */
   async poll() {
-    const [v, t] = await Promise.allSettled([this.#get(VEHICLES), this.#get(TRIPS)]);
-    if (v.status === 'fulfilled') { this.error = null; this.lastOk = Date.now(); if (this.ingest(v.value)) for (const fn of this.listeners) fn(this.snapshot); }
-    else { this.error = String(v.reason?.message || v.reason); console.warn('[feed]', this.error); }
-    if (t.status === 'fulfilled') this.ingestTrips(t.value);
+    let msg; try { msg = await this.#get(VEHICLES); this.error = null; this.lastOk = Date.now(); } catch (e) { this.error = String(e?.message || e); console.warn('[feed]', this.error); return false; }
+    if (Number(msg.header.timestamp) === this.snapshot.feedTime) return false;
+    // arrival estimates sharpen the positions, but a slow answer must not hold those up
+    const trips = this.#get(TRIPS).then((m) => this.ingestTrips(m, new Map(msg.entity.map(({ vehicle: v }) => [v?.vehicle?.id, v?.trip?.tripId])))).catch((e) => console.warn('[feed] arrivals:', e.message));
+    await Promise.race([trips, new Promise((r) => setTimeout(r, 1500))]); this.ingest(msg); for (const fn of this.listeners) fn(this.snapshot); return true;
   }
 
-  start(every = 8000) {
-    const loop = async () => { try { await this.poll(); } catch (e) { console.error('[feed]', e); } this.timer = setTimeout(loop, every); };
-    loop();
+  // The TTC publishes about every 31 s: rest until just before the next one is due, then look often.
+  start(rest = 24000, look = 2500) {
+    const run = (this.run = {}), loop = async () => { const fresh = await this.poll(); if (this.run === run) this.timer = setTimeout(loop, fresh ? rest : look); }; loop();
   }
+  stop() { this.run = null; clearTimeout(this.timer); }
 }

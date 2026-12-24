@@ -7,7 +7,7 @@ import { toLonLat } from '../src/geo.js';
 const line = [[0, 0], [1000, 0], [1000, 1000]];
 const net = () => ({
   lines: [line], cum: [cumulative(line)], byRoute: new Map([['501', [0]]]), routes: new Map([['501', { kind: 'streetcar' }]]), heads: ['West - 501 Queen towards Humber'],
-  patterns: [{ s: 0, r: '501', st: ['a', 'b', 'c'], sq: [1, 2, 3], d: [0, 900, 2000] }], trips: { T1: [0, 0] },
+  patterns: [{ s: 0, r: '501', st: ['a', 'b', 'c'], sq: [1, 2, 3], d: [0, 900, 2000] }], trips: { T1: [0, 0, 0] }, paces: ['90 220'],
 });
 const at = (x, y, o = {}) => { const [lon, lat] = toLonLat(x, y); return { trip: 'T1', route: '501', lat, lon, t: 100, heading: 90, seq: null, ...o }; };
 

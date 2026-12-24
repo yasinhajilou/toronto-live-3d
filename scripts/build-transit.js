@@ -55,7 +55,8 @@ writeFileSync('public/data/shapes.bin', Buffer.from(bin.buffer));
 // --- stop patterns, streamed because stop_times is ~550 MB
 const stopIdx = new Map(stopsRaw.map((s, i) => [s.stop_id, i]));
 const tripInfo = new Map(trips.map((t) => [t.trip_id, t]));
-const patterns = new Map(); const patList = []; const tripsOut = {}; const heads = new Map();
+const patterns = new Map(); const patList = []; const tripsOut = {}; const heads = new Map(); const paces = new Map();
+const secs = (hms) => { const [h, m, s] = hms.split(':'); return h * 3600 + m * 60 + +s; };
 const flush = (id, stops) => {
   const t = tripInfo.get(id); if (!t || !surface.has(t.route_id)) return;
   stops.sort((a, b) => a[0] - b[0]);
@@ -64,7 +65,9 @@ const flush = (id, stops) => {
   let p = patterns.get(key);
   if (p === undefined) { p = patList.length; patterns.set(key, p); patList.push({ s, r: t.route_id, st: stops.map((x) => x[1]), sq: stops.map((x) => x[0]) }); }
   if (!heads.has(t.trip_headsign)) heads.set(t.trip_headsign, heads.size);
-  tripsOut[id] = [p, heads.get(t.trip_headsign)];
+  // planned seconds between stops: every trip has its own, so rush hour and late evening differ
+  const pace = stops.slice(1).map((x, i) => Math.max(1, x[2] - stops[i][2])).join(' '); if (!paces.has(pace)) paces.set(pace, paces.size);
+  tripsOut[id] = [p, heads.get(t.trip_headsign), paces.get(pace)];
 };
 let rest = '', cur = null, buf = [], first = true;
 for await (const chunk of createReadStream(`${DIR}/stop_times.txt`, { highWaterMark: 1 << 22, encoding: 'utf8' })) {
@@ -75,7 +78,7 @@ for await (const chunk of createReadStream(`${DIR}/stop_times.txt`, { highWaterM
     const a = text.indexOf(',', i), b = text.indexOf(',', a + 1), c = text.indexOf(',', b + 1), d = text.indexOf(',', c + 1), f = text.indexOf(',', d + 1);
     const id = text.slice(i, a);
     if (id !== cur) { if (cur) flush(cur, buf); cur = id; buf = []; }
-    buf.push([+text.slice(d + 1, f), text.slice(c + 1, d)]);
+    buf.push([+text.slice(d + 1, f), text.slice(c + 1, d), secs(text.slice(a + 1, b))]);
     i = e + 1;
   }
 }
@@ -95,7 +98,7 @@ for (const p of patList) {
   for (const id of p.st) { if (!usedStops.has(id)) usedStops.set(id, new Set()); usedStops.get(id).add(p.r); }
 }
 const info = parse(readFileSync(`${DIR}/feed_info.txt`), { columns: true, bom: true })[0];
-writeFileSync('server/data/trips.json', JSON.stringify({ patterns: patList, heads: [...heads.keys()], trips: tripsOut, validUntil: info.feed_end_date }));
+writeFileSync('server/data/trips.json', JSON.stringify({ patterns: patList, heads: [...heads.keys()], paces: [...paces.keys()], trips: tripsOut, validUntil: info.feed_end_date }));
 writeFileSync('public/data/shapes.json', JSON.stringify({ offsets, routes: shapeIds.map((s) => wanted.get(s)) }));
 writeFileSync('public/data/network.json', JSON.stringify({
   validUntil: info.feed_end_date,
@@ -105,4 +108,4 @@ writeFileSync('public/data/network.json', JSON.stringify({
     return [s.stop_id, s.stop_name, Math.round(x * 10) / 10, Math.round(y * 10) / 10, [...usedStops.get(s.stop_id)].join(' '), s.stop_code];
   }),
 }));
-console.log({ shapes: lines.length, points: total, patterns: patList.length, trips: Object.keys(tripsOut).length, stops: usedStops.size });
+console.log({ shapes: lines.length, points: total, patterns: patList.length, trips: Object.keys(tripsOut).length, stops: usedStops.size, paces: paces.size });

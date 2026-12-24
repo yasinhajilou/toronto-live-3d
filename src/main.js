@@ -11,7 +11,6 @@ import { CityLayer, shared } from './scene/layer.js';
 import { Buildings } from './scene/buildings.js';
 import { Trees } from './scene/trees.js';
 import { COLORS, Fleet } from './scene/fleet.js';
-import { DELAY } from './scene/motion.js';
 import { PRESETS, goldenOf, nightOf } from './sun.js';
 import { UI } from './ui.js';
 
@@ -39,9 +38,10 @@ async function start() {
     container: 'map', style: makeStyle(env.night, env.golden), center: [lon, lat], zoom: small ? 14.4 : zoom, bearing, pitch, maxPitch: 80, minZoom: 9.5, maxZoom: 20, hash: 'at', maxBounds: [[-80.3, 43.2], [-78.5, 44.2]],
     canvasContextAttributes: { antialias: true, powerPreference: 'high-performance' }, attributionControl: false, pixelRatio: Math.min(devicePixelRatio, small ? 1.75 : 2), fadeDuration: 200,
   });
+  const styled = new Promise((r) => map.once('style.load', r)); // listen now: it can fire while the network data is still loading
   map.addControl(new maplibre.AttributionControl({ compact: small }), 'bottom-right'); map.on('error', (e) => console.warn('map:', e.error?.message || e));
   const net = await loadNetwork(); progress(0.35); await document.fonts.load('700 35px "Overpass Variable"');
-  if (!map.isStyleLoaded()) await new Promise((r) => map.once('style.load', r)); progress(0.6);
+  await styled; progress(0.6);
 
   // --- scene
   let buildings, trees, fleet, cam = null; const mpp = () => (78271.517 * Math.cos((map.getCenter().lat * Math.PI) / 180)) / 2 ** map.getZoom();
@@ -67,7 +67,7 @@ async function start() {
   // --- interaction
   let ease = 0, head = 0; const setCam = (mode) => { cam = mode; ease = 0; head = map.getBearing(); ui.camera(mode); };
   const showRoute = (id) => {
-    const used = new Set([...fleet.cars.values()].filter((c) => !c.gone && c.route === id && c.buf.at(-1).s >= 0).map((c) => c.buf.at(-1).s)); if (!used.size) net.shapeRoute.forEach((r, i) => r === id && used.add(i));
+    const used = new Set([...fleet.cars.values()].filter((c) => !c.gone && c.route === id && c.rep.s >= 0).map((c) => c.rep.s)); if (!used.size) net.shapeRoute.forEach((r, i) => r === id && used.add(i));
     const color = COLORS[fleetStyle(id)], features = id ? dedupe(net, [...used]).map((s) => ({ ...lineOf(net, s), properties: { color } })) : []; map.getSource('route').setData({ type: 'FeatureCollection', features }); fleet.filter.route = id; return used;
   };
   const fleetStyle = (id) => { const c = [...fleet.cars.values()].find((q) => q.route === id); return net.routes.get(id)?.kind === 'streetcar' ? 'streetcar' : c?.style ?? (net.routes.get(id)?.kind === 'streetcar' ? 'streetcar' : 'bus'); };
@@ -110,7 +110,7 @@ async function start() {
     }
     if (ms - tick > 500) {
       tick = ms; const age = Math.round(now() - feedTime), n = fleet.counts(), total = n.streetcar + n.bus; if (ui.mode === 'vehicle') { const q = fleet.cars.get(fleet.selected); if (q) ui.vehicleTick(q); else actions.close(); }
-      if (!online) ui.status('off', 'Reconnecting'); else if (!feedTime) ui.status('off', 'Waiting for the TTC feed'); else if (age > 150) ui.status('late', `TTC feed is ${Math.round(age / 60)} min behind`); else ui.status('ok', `${total.toLocaleString('en-CA')} vehicles, shown ${DELAY} s behind live`);
+      if (!online) ui.status('off', 'Reconnecting'); else if (!feedTime) ui.status('off', 'Waiting for the TTC feed'); else if (age > 150) ui.status('late', `TTC feed is ${Math.round(age / 60)} min behind`); else ui.status('ok', `${total.toLocaleString('en-CA')} vehicles, live positions estimated`);
     }
   };
   requestAnimationFrame(loop); map.triggerRepaint(); progress(1); if (small) $('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'); setTimeout(() => $('#loading').classList.add('done'), 500);

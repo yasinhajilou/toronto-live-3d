@@ -1,26 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { push, sample, pose } from '../src/scene/motion.js';
+import { advance, pose } from '../src/scene/motion.js';
 import { cumulative, project } from '../src/path.js';
 import { toLocal, toLonLat } from '../src/geo.js';
 import { sunAt } from '../src/sun.js';
 
-const s = (t, d, v = 20, extra = {}) => ({ s: 0, d, x: d, y: 0, t, v, b: 90, ...extra });
+const rep = (o = {}) => ({ s: 0, d: 100, x: 100, y: 0, t: 0, v: 20, b: 90, f: [0, 75, 150, 225, 300, 400, 500, 650], ...o });
+const play = (st, r, from, to, each = () => {}) => { for (let t = from; t < to; t += 1 / 60) { advance(st, r, t, 1 / 60); each(st); } return st; };
 
-test('movement between reports never runs backwards or overshoots', () => {
-  const buf = [s(0, 100, 50), s(30, 130, 60), s(60, 500, 0)]; let last = -1;
-  for (let t = 0; t <= 60; t += 0.25) { const { d, speed } = sample(buf, t); assert.ok(d >= last - 1e-9 && d <= 500, `d=${d} at ${t}`); assert.ok(speed >= 0); last = d; }
-  assert.equal(sample(buf, 30).d, 130); assert.equal(sample(buf, 60).d, 500);
+test('a vehicle appears where it should be now, not where it last reported', () => assert.equal(advance({}, rep(), 30, 0.016).d, 250));
+test('a wrong prediction is worked off without reversing or jumping', () => {
+  for (const d of [180, 340]) { const st = play({}, rep(), 30, 31), r = rep({ t: 31, d }); let last = st.d; play(st, r, 31, 91, (q) => { assert.ok(q.d >= last && q.d - last < 0.5); last = q.d; }); assert.ok(Math.abs(st.d - (d + 300)) < 12, `${st.d}`); }
 });
-test('a vehicle coasts to a stop when reports dry up', () => {
-  const buf = [s(0, 0, 36)]; const a = sample(buf, 60).d, b = sample(buf, 600).d; assert.ok(a > 60 && b - a < 1 && b <= 70.01);
-});
-test('small backward GPS jitter is held, duplicates are ignored', () => {
-  const buf = []; push(buf, s(0, 100)); assert.equal(push(buf, s(0, 101)), false); push(buf, s(30, 95)); assert.equal(buf[1].d, 100);
-});
-test('a vehicle reassigned far away jumps rather than flying across the city', () => {
-  const buf = [s(0, 0), { s: 5, d: 10, x: 9000, y: 9000, t: 30, v: 0, b: 0 }]; assert.equal(sample(buf, 10).x, 0); assert.equal(sample(buf, 20).x, 9000);
-});
+test('a vehicle stops when reports dry up', () => { const st = play({}, rep(), 0, 170); const d = st.d; play(st, rep(), 170, 200); assert.ok(d > 700 && st.d - d < 3 && st.speed < 0.2, `${d} ${st.d}`); });
+test('off its route a vehicle coasts from its GPS position', () => { const st = play({}, rep({ s: -1, f: null, v: 36 }), 0, 60); assert.ok(Math.abs(st.x - 170) < 0.5 && Math.abs(st.y) < 1e-6); });
 test('vehicles keep to the right of the line', () => {
   const line = [[0, 0], [0, 100]], p = pose({ s: 0, d: 50 }, line, cumulative(line), 0, 3, 2); assert.ok(Math.abs(p.x - 2) < 1e-9 && Math.abs(p.y - 50) < 1e-9 && p.hy === 1);
 });

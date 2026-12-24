@@ -1,41 +1,33 @@
-// Turns TTC reports (one every ~30 s per vehicle) into continuous movement.
-// Playback runs DELAY seconds behind the clock so there is normally a real report on both
-// sides of the moment being drawn: positions are interpolated, not guessed.
+// Shows every vehicle where it should be right now. The TTC reports each one about every 30 s and
+// the report is already ~30 s old on arrival, so the server predicts how far it will have
+// travelled since (server/predict.js). Here that prediction is played against the clock, and when
+// a new report shows it was off, the vehicle speeds up or slows down until it agrees.
 import { pointAt } from '../path.js';
 
-export const DELAY = 42;
-const COAST = 7; // seconds; how quickly a vehicle eases to a stop if reports dry up
-
-/** Adds a report, dropping duplicates and old history. */
-export function push(buf, s) {
-  const last = buf[buf.length - 1]; if (last && s.t <= last.t) return false;
-  if (last && last.s === s.s && s.s >= 0 && s.d < last.d && last.d - s.d < 80) s = { ...s, d: last.d }; // GPS jitter while standing still
-  buf.push(s); if (buf.length > 6) buf.shift(); return true;
+/** Seconds after a report at which the server predicts the distance travelled. */
+export const HORIZON = [0, 15, 30, 45, 60, 80, 100, 130];
+/** Metres travelled h seconds after the report. Stops growing after the last step. */
+export function reach(steps, h) {
+  let i = 0; while (i < HORIZON.length - 2 && HORIZON[i + 1] < h) i++;
+  const u = Math.max(0, Math.min(1, (h - HORIZON[i]) / (HORIZON[i + 1] - HORIZON[i]))); return steps[i] + (steps[i + 1] - steps[i]) * u;
 }
+/** settle: seconds to work off an error. rush: top catch-up speed in m/s, unless the road is faster.
+ * behind / ahead: metres off at which a vehicle fades to the right place instead of driving or waiting. */
+export const MOTION = { settle: 5, rush: 14, behind: 250, ahead: 180 };
+const COAST = 7; // seconds a vehicle off its route keeps its reported speed
 
-const along = (a, b) => a.s >= 0 && a.s === b.s && b.d >= a.d;
-
-/** Position at time t: { s, d } on a route line or { x, y, b } off route, plus speed in m/s. */
-export function sample(buf, t, out = {}) {
-  const n = buf.length; let i = n - 1; while (i > 0 && buf[i].t > t) i--;
-  const a = buf[i], b = buf[i + 1]; out.s = a.s; out.d = a.d; out.x = a.x; out.y = a.y; out.b = a.b ?? 0; out.speed = 0; out.mix = null;
-  if (t <= a.t) return out;
-  if (!b) {
-    const v = (a.v || 0) / 3.6, dt = t - a.t, run = v * COAST * (1 - Math.exp(-dt / COAST)); out.speed = v * Math.exp(-dt / COAST);
-    if (a.s >= 0) out.d = a.d + run; else { const h = (out.b * Math.PI) / 180; out.x += Math.sin(h) * run; out.y += Math.cos(h) * run; }
-    return out;
+/** Moves `st` ({ s, d } on a route line, or { x, y, b } off it, plus speed in m/s) to time `now`, given its latest report. */
+export function advance(st, rep, now, dt) {
+  const h = Math.max(0, now - rep.t); st.moved = false;
+  if (rep.s >= 0) {
+    const goal = rep.d + (rep.f ? reach(rep.f, h) : 0), gap = goal - st.d;
+    const pace = rep.f ? Math.max(0, reach(rep.f, h + 1) - reach(rep.f, h)) : 0;
+    if (st.s !== rep.s || gap > MOTION.behind || gap < -MOTION.ahead) { st.s = rep.s; st.d = goal; st.speed = pace; st.moved = true; return st; } // first sight, new trip or badly off
+    const want = Math.max(0, Math.min(Math.max(MOTION.rush, pace * 1.35), pace + gap / MOTION.settle)); // never reverses: a vehicle that got ahead waits
+    st.speed += (want - st.speed) * (1 - Math.exp(-dt / 1.2)); if (st.speed < 0.05) st.speed = 0; st.d += st.speed * dt; return st;
   }
-  const T = b.t - a.t, u = (t - a.t) / T;
-  if (along(a, b)) {
-    // monotone cubic: honours reported speeds, never runs backwards or overshoots
-    const sec = (b.d - a.d) / T, m0 = Math.min((a.v || 0) / 3.6, 3 * sec), m1 = Math.min((b.v || 0) / 3.6, 3 * sec), u2 = u * u, u3 = u2 * u;
-    out.d = a.d * (2 * u3 - 3 * u2 + 1) + m0 * T * (u3 - 2 * u2 + u) + b.d * (3 * u2 - 2 * u3) + m1 * T * (u3 - u2);
-    out.speed = Math.max(0, (a.d * (6 * u2 - 6 * u) + b.d * (6 * u - 6 * u2)) / T + m0 * (3 * u2 - 4 * u + 1) + m1 * (3 * u2 - 2 * u)); return out;
-  }
-  const dist = Math.hypot(b.x - a.x, b.y - a.y);
-  if (dist > 900) { if (u > 0.5) { out.s = b.s; out.d = b.d; out.x = b.x; out.y = b.y; out.b = b.b ?? 0; } return out; } // reassigned elsewhere
-  out.s = -1; out.x = a.x + (b.x - a.x) * u; out.y = a.y + (b.y - a.y) * u; out.speed = dist / T;
-  if (dist > 8) out.b = (Math.atan2(b.x - a.x, b.y - a.y) * 180) / Math.PI; return out;
+  const v = (rep.v || 0) / 3.6, run = v * COAST * (1 - Math.exp(-h / COAST)), a = ((rep.b || 0) * Math.PI) / 180;
+  st.s = -1; st.d = 0; st.b = rep.b || 0; st.x = rep.x + Math.sin(a) * run; st.y = rep.y + Math.cos(a) * run; st.speed = v * Math.exp(-h / COAST); return st;
 }
 
 const p0 = [0, 0], p1 = [0, 0];

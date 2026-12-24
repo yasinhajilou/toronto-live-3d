@@ -1,6 +1,6 @@
 // Every live vehicle: movement, 3D models, route badges, headlights and picking.
 import * as THREE from 'three';
-import { DELAY, pose, push, sample } from './motion.js';
+import { advance, pose } from './motion.js';
 import { LAYOUT, LENGTH, makeModels, typeOf } from './models.js';
 import { shared, withHaze } from './layer.js';
 import { Rails } from './rails.js';
@@ -55,8 +55,8 @@ export class Fleet {
     const seen = new Set();
     for (const v of snapshot.vehicles) {
       seen.add(v.id); let c = this.cars.get(v.id);
-      if (!c) { const type = typeOf(v.id, v.r); c = { id: v.id, type, kind: type === 'streetcar' ? 'streetcar' : 'bus', buf: [], state: {}, alpha: 0, show: 0 }; if (v.q) push(c.buf, v.q); this.cars.set(v.id, c); }
-      Object.assign(c, { route: v.r, head: v.h, occ: v.o, seen: v.t, kmh: v.v, gone: false, style: styleOf(v.r, c.kind) }); push(c.buf, { s: v.s, d: v.d, x: v.x, y: v.y, t: v.t, v: v.v, b: v.b });
+      if (!c) { const type = typeOf(v.id, v.r); c = { id: v.id, type, kind: type === 'streetcar' ? 'streetcar' : 'bus', rep: null, state: {}, alpha: 0, show: 0 }; this.cars.set(v.id, c); }
+      Object.assign(c, { route: v.r, head: v.h, occ: v.o, seen: v.t, kmh: v.v, gone: false, style: styleOf(v.r, c.kind) }); c.rep = v;
     }
     for (const [id, c] of this.cars) if (!seen.has(id)) c.gone = true;
   }
@@ -65,12 +65,13 @@ export class Fleet {
 
   /** Advances every vehicle to the current moment. */
   step(now, dt) {
-    const t = now - DELAY; this.dt = dt;
+    this.dt = dt;
     for (const [id, c] of this.cars) {
       const target = this.visible(c) || c.id === this.selected ? 1 : 0; c.show += (target - c.show) * Math.min(1, dt * 5); if (c.gone && c.show < 0.02 && id !== this.selected) { this.cars.delete(id); continue; }
-      sample(c.buf, t, c.state); const s = c.state.s; pose(c.state, s >= 0 && this.net.lines[s], s >= 0 && this.net.cum[s], 0, 3, c.kind === 'streetcar' ? 1.7 : 3.1, (c.at ??= {}));
-      if (c.px === undefined) { c.px = c.at.x; c.py = c.at.y; } else { // absorb corrections softly instead of jumping
-        const jump = Math.hypot(c.at.x - c.px, c.at.y - c.py), step = c.state.speed * dt + 2.5; if (jump > step && jump < 400) { c.ex = (c.ex || 0) + c.px - c.at.x; c.ey = (c.ey || 0) + c.py - c.at.y; }
+      advance(c.state, c.rep, now, dt); const s = c.state.s; pose(c.state, s >= 0 && this.net.lines[s], s >= 0 && this.net.cum[s], 0, 3, c.kind === 'streetcar' ? 1.7 : 3.1, (c.at ??= {}));
+      const far = c.px !== undefined && Math.hypot(c.at.x - c.px, c.at.y - c.py); if (far > 60) { c.show = 0; c.ex = c.ey = 0; c.rail = undefined; } // too far to drive there: fade in at the right place
+      if (c.px === undefined || far > 60) { c.px = c.at.x; c.py = c.at.y; } else { // absorb corrections softly instead of jumping
+        const jump = Math.hypot(c.at.x - c.px, c.at.y - c.py), step = c.state.speed * dt + 2.5; if (jump > step) { c.ex = (c.ex || 0) + c.px - c.at.x; c.ey = (c.ey || 0) + c.py - c.at.y; }
         c.px = c.at.x; c.py = c.at.y; const k = Math.exp(-dt * 1.6); c.ex = (c.ex || 0) * k; c.ey = (c.ey || 0) * k;
       }
       const lat = c.rail?.[2] || 0; c.wx = c.at.x + (c.ex || 0) + c.at.hy * lat; c.wy = c.at.y + (c.ey || 0) - c.at.hx * lat;

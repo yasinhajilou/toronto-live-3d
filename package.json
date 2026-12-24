@@ -9,7 +9,10 @@
     "start": "node server/index.js",
     "data": "node scripts/fetch-data.js && node scripts/build-transit.js && node scripts/build-buildings.js && node scripts/build-trees.js",
     "test": "node --test",
-    "data:transit": "node scripts/fetch-data.js transit && node scripts/build-transit.js"
+    "data:transit": "node scripts/fetch-data.js transit && node scripts/build-transit.js",
+    "score": "node scripts/score.js",
+    "learn": "node scripts/learn.js",
+    "recorder": "node scripts/recorder-control.js"
   },
   "dependencies": {
     "@fontsource-variable/overpass": "^5.3.1",

@@ -3,3 +3,7 @@ dist
 data/raw
 data/work
 .DS_Store
+data/recordings
+data/progress.json
+data/recorder-paused
+data/recorder.log
