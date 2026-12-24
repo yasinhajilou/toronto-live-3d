@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en-CA">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Toronto Live: buses and streetcars in 3D</title>
+<meta name="description" content="A 3D map of Toronto with every TTC bus and streetcar moving live along its route." />
+<meta name="theme-color" content="#14202b" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23d3201f'/><rect x='8' y='7' width='16' height='16' rx='3' fill='%23fff'/><rect x='10.5' y='10' width='11' height='6' rx='1' fill='%23d3201f'/><path d='M11 26l2-3M21 26l-2-3' stroke='%23fff' stroke-width='2'/></svg>" />
+<script type="module" src="/src/main.js"></script>
+</head>
+<body>
+<div id="map" aria-label="3D map of Toronto"></div>
+
+<aside id="panel" aria-label="Transit">
+  <button id="grip" aria-label="Expand or collapse the panel" aria-expanded="false"></button>
+  <section id="browse">
+    <header>
+      <h1>Toronto Live</h1>
+      <p id="status" role="status"><i></i><span>Connecting to the TTC feed</span></p>
+    </header>
+    <label class="search">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" /><path d="M13 13l4.5 4.5" /></svg>
+      <input id="search" type="search" placeholder="Route, stop or vehicle number" autocomplete="off" aria-label="Search for a route, stop or vehicle number" />
+    </label>
+    <div class="kinds" role="group" aria-label="Show on map">
+      <button data-kind="streetcar" aria-pressed="true"><b>0</b><span>Streetcars</span></button>
+      <button data-kind="bus" aria-pressed="true"><b>0</b><span>Buses</span></button>
+    </div>
+    <ul id="list"></ul>
+  </section>
+  <section id="detail" hidden></section>
+</aside>
+
+<div id="tools">
+  <div class="group" role="group" aria-label="Time of day">
+    <button data-time="live" aria-pressed="true">Now</button><button data-time="day" aria-pressed="false">Day</button><button data-time="dusk" aria-pressed="false">Dusk</button><button data-time="night" aria-pressed="false">Night</button>
+  </div>
+  <div class="group" role="group" aria-label="Map view">
+    <button id="zoom-in" aria-label="Zoom in"><svg viewBox="0 0 20 20"><path d="M10 4v12M4 10h12" /></svg></button>
+    <button id="zoom-out" aria-label="Zoom out"><svg viewBox="0 0 20 20"><path d="M4 10h12" /></svg></button>
+    <button id="tilt" aria-label="Switch between 3D and top-down view">2D</button>
+    <button id="north" aria-label="Face north"><svg viewBox="0 0 20 20" id="needle"><path d="M10 2l4 8h-8z" class="n" /><path d="M10 18l-4-8h8z" class="s" /></svg></button>
+  </div>
+</div>
+
+<nav id="places" aria-label="Go to a place"></nav>
+<div id="loading"><p>Building Toronto</p><progress max="1" value="0"></progress></div>
+</body>
+</html>
