@@ -32,8 +32,9 @@ have just been moving on the same street, its own recent progress, and the TTC's
 Corrections learned from recordings then adjust for each situation, such as being held up away from a stop. When the next report shows the
 estimate was off, the vehicle speeds up or waits until it agrees; if it was far off, it fades to the right place.
 
-Checked against a 9-minute recording on a weekday evening (Dec 23, 2026; 41,000 comparisons), vehicles were
-drawn a median of about 70 m from their real position, against 194 m with the earlier delayed playback.
+Checked against a half-hour recording it had not learned from (evening of Dec 23, 2026; 174,000 comparisons),
+vehicles were drawn a median of 71 m from their real position. The earlier delayed playback measured 194 m on a
+separate 9-minute recording the same evening.
 Rush hour and weekends have not been measured. The traffic figures start empty and build up while the server runs.
 
 Vehicles more than 45 m from
